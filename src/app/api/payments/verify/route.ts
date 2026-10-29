@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { fsUpdate, fsConditionalClaimPayment } from "@/lib/firestore-rest";
+import { fsUpdate, fsConditionalClaimPayment, fsConditionalUpdateUnlessSuccessful } from "@/lib/firestore-rest";
 import { extractPublicReferenceFromPaystackReference, getOrderByProviderReference, getOrderByPublicReference, getPaymentByOrderId } from "@/lib/orders";
 import { processFulfillment } from "@/lib/fulfillment";
 import { normalizePaystackAmount, verifyPaystackTransaction } from "@/lib/paystack";
+import { classifyPaystackVerification } from "@/lib/payment-safety";
 
 export async function GET(req: Request) {
   try {
@@ -41,20 +42,54 @@ export async function GET(req: Request) {
     }
 
     const verification = await verifyPaystackTransaction(reference);
-    if (verification.status === "failed" || verification.status === "cancelled") {
-      await fsUpdate("orders", order.id, {
-        paymentStatus: "FAILED",
-        updatedAt: new Date().toISOString(),
-      });
+    const snapshotAmount = Number(order.sellingPriceSnapshot ?? 0);
+    const expectedAmount = Math.round(snapshotAmount * 100);
+    const decision = classifyPaystackVerification(verification, expectedAmount);
 
+    if (decision.kind === "failed") {
       const payment = await getPaymentByOrderId(order.id);
+      if (payment?.status === "SUCCESS") {
+        return NextResponse.json({
+          success: true,
+          status: "already_paid",
+          orderId: order.publicReference,
+          reference,
+          orderDetails: {
+            bundle: order.bundleNameSnapshot,
+            price: order.sellingPriceSnapshot,
+            phone: order.recipientPhone,
+            network: order.networkId,
+          },
+        });
+      }
+
+      const orderUpdated = await fsConditionalUpdateUnlessSuccessful(
+        "orders",
+        order.id,
+        "paymentStatus",
+        { paymentStatus: "FAILED" },
+      );
+      if (!orderUpdated) {
+        return NextResponse.json({
+          success: true,
+          status: "already_paid",
+          orderId: order.publicReference,
+          reference,
+          orderDetails: {
+            bundle: order.bundleNameSnapshot,
+            price: order.sellingPriceSnapshot,
+            phone: order.recipientPhone,
+            network: order.networkId,
+          },
+        });
+      }
+
       if (payment) {
-        await fsUpdate("payments", payment.id, {
+        await fsConditionalUpdateUnlessSuccessful("payments", payment.id, "status", {
           status: "FAILED",
           providerReference: reference,
           currency: verification.currency ?? "GHS",
           amount: normalizePaystackAmount(verification.amount) / 100,
-          updatedAt: new Date().toISOString(),
         });
       }
 
@@ -65,8 +100,7 @@ export async function GET(req: Request) {
     // the USSD approval completes AFTER the customer is redirected back to us.
     // These are NOT failures. The webhook (charge.success) will confirm payment.
     // Return 202 so the callback UI can show a "processing" state rather than an error.
-    const asyncStates = ["ongoing", "pay_offline", "processing", "pending"];
-    if (asyncStates.includes(verification.status)) {
+    if (decision.kind === "pending") {
       return NextResponse.json(
         {
           success: false,
@@ -79,7 +113,6 @@ export async function GET(req: Request) {
       );
     }
 
-    const snapshotAmount = Number(order.sellingPriceSnapshot ?? 0);
     if (!Number.isFinite(snapshotAmount) || snapshotAmount <= 0) {
       return NextResponse.json(
         {
@@ -91,7 +124,19 @@ export async function GET(req: Request) {
       );
     }
 
-    const expectedAmount = Math.round(snapshotAmount * 100);
+    if (decision.kind === "invalid" && decision.reason === "status") {
+      return NextResponse.json(
+        {
+          success: false,
+          status: "processing",
+          message: "Your payment status is still being confirmed. Please check your order status shortly.",
+          reference,
+          orderId: order.publicReference,
+        },
+        { status: 202 }
+      );
+    }
+
     const receivedAmount = normalizePaystackAmount(verification.amount);
 
     console.log("Paystack verification debug:", {
@@ -103,14 +148,14 @@ export async function GET(req: Request) {
       currency: verification.currency,
     });
 
-    if (Math.abs(receivedAmount - expectedAmount) > 0) {
+    if (decision.kind === "invalid" && decision.reason === "amount") {
       return NextResponse.json(
         { error: "Payment amount mismatch", expected: expectedAmount, received: receivedAmount },
         { status: 400 }
       );
     }
 
-    if ((verification.currency || "GHS").toUpperCase() !== "GHS") {
+    if (decision.kind === "invalid" && decision.reason === "currency") {
       return NextResponse.json({ error: "Currency mismatch" }, { status: 400 });
     }
 

@@ -11,6 +11,7 @@ import { createSign } from "crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { config as loadEnv } from "dotenv";
+import { updateStatusUnlessSuccessful } from "./payment-safety";
 
 const envPath = path.resolve(process.cwd(), ".env.local");
 if (fs.existsSync(envPath)) {
@@ -440,13 +441,182 @@ export async function fsUpdate(collection: string, docId: string, data: Record<s
   await fsSet(collection, docId, data, true);
 }
 
+type GatewayFirestoreDocument = {
+  error?: { code?: number; status?: string };
+  fields?: Record<string, unknown>;
+  name?: string;
+  updateTime?: string;
+};
+
+export async function fsGatewayGetDocument(
+  collection: string,
+  docId: string,
+): Promise<(Record<string, unknown> & { id: string; updateTime: string }) | null> {
+  const token = await getAccessToken();
+  const response = await httpsRequest({
+    hostname: BASE,
+    path: dbPath(`${collection}/${docId}`),
+    method: "GET",
+    headers: { Authorization: "Bearer " + token },
+  });
+
+  let doc: GatewayFirestoreDocument;
+  try {
+    doc = JSON.parse(response);
+  } catch {
+    throw new Error("Invalid JSON from Firestore document lookup.");
+  }
+  if (doc.error?.code === 404 || doc.error?.status === "NOT_FOUND") return null;
+  if (doc.error) throw new Error("Firestore document lookup failed.");
+  if (typeof doc.updateTime !== "string") {
+    throw new Error("Firestore document lookup did not include an update time.");
+  }
+  return {
+    ...(docToObject(doc) as Record<string, unknown> & { id: string }),
+    updateTime: doc.updateTime,
+  };
+}
+
+export async function fsGatewayFindIntentsByReference(
+  reference: string,
+): Promise<Array<Record<string, unknown> & { id: string }>> {
+  const token = await getAccessToken();
+  const body = JSON.stringify({
+    structuredQuery: {
+      from: [{ collectionId: "gateway_payment_intents" }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: "paystackReference" },
+          op: "EQUAL",
+          value: toFirestoreValue(reference),
+        },
+      },
+      limit: 2,
+    },
+  });
+  const response = await httpsRequest({
+    hostname: BASE,
+    path: `/v1/projects/${projectId}/databases/(default)/documents:runQuery`,
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+      "Content-Length": Buffer.byteLength(body),
+    },
+  }, body);
+
+  let results: Array<{ document?: GatewayFirestoreDocument; error?: { message?: string } }>;
+  try {
+    results = JSON.parse(response);
+  } catch {
+    throw new Error("Invalid JSON from gateway intent reference lookup.");
+  }
+  if (!Array.isArray(results)) {
+    throw new Error("Invalid response from gateway intent reference lookup.");
+  }
+  const error = results.find((result) => result.error);
+  if (error?.error) {
+    throw new Error("Gateway intent reference lookup failed.");
+  }
+
+  return results
+    .filter((result): result is { document: GatewayFirestoreDocument } => Boolean(result.document))
+    .map(({ document }) => ({
+      ...docToObject(document),
+      id: document.name?.split("/").pop() ?? "",
+    }));
+}
+
+export async function fsGatewayCreateDocument(
+  collection: string,
+  docId: string,
+  data: Record<string, unknown>,
+): Promise<boolean> {
+  const token = await getAccessToken();
+  const now = new Date().toISOString();
+  const fields: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries({ ...data, createdAt: data.createdAt ?? now, updatedAt: now })) {
+    fields[key] = toFirestoreValue(value);
+  }
+
+  const body = JSON.stringify({ fields });
+  const response = await httpsRequest({
+    hostname: BASE,
+    path: `${dbPath(`${collection}/${docId}`)}?currentDocument.exists=false`,
+    method: "PATCH",
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+      "Content-Length": Buffer.byteLength(body),
+    },
+  }, body);
+
+  let doc: GatewayFirestoreDocument;
+  try {
+    doc = JSON.parse(response);
+  } catch {
+    throw new Error("Invalid JSON from Firestore create-only write.");
+  }
+  if (!doc.error) return true;
+  if (
+    doc.error?.code === 409 ||
+    doc.error?.status === "ALREADY_EXISTS" ||
+    doc.error?.status === "FAILED_PRECONDITION"
+  ) return false;
+  throw new Error("Firestore create-only write failed.");
+}
+
+export async function fsGatewayUpdateDocumentIfStatus(
+  collection: string,
+  docId: string,
+  expectedStatus: string,
+  updateData: Record<string, unknown>,
+): Promise<boolean> {
+  const current = await fsGatewayGetDocument(collection, docId);
+  if (!current || current.status !== expectedStatus) return false;
+
+  const token = await getAccessToken();
+  const payloadData = { ...updateData, updatedAt: new Date().toISOString() };
+  const fields: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(payloadData)) {
+    fields[key] = toFirestoreValue(value);
+  }
+  const updateMask = Object.keys(payloadData)
+    .map((key) => `updateMask.fieldPaths=${encodeURIComponent(key)}`)
+    .join("&");
+  const precondition = `currentDocument.updateTime=${encodeURIComponent(current.updateTime)}`;
+  const body = JSON.stringify({ fields });
+  const response = await httpsRequest({
+    hostname: BASE,
+    path: `${dbPath(`${collection}/${docId}`)}?${updateMask}&${precondition}`,
+    method: "PATCH",
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+      "Content-Length": Buffer.byteLength(body),
+    },
+  }, body);
+
+  let doc: GatewayFirestoreDocument;
+  try {
+    doc = JSON.parse(response);
+  } catch {
+    throw new Error("Invalid JSON from Firestore conditional update.");
+  }
+  if (!doc.error) return true;
+  if (doc.error?.code === 409 || doc.error?.status === "ABORTED" || doc.error?.status === "FAILED_PRECONDITION") {
+    return false;
+  }
+  throw new Error("Firestore conditional update failed.");
+}
+
 /**
  * Conditionally updates an order's paymentStatus to "SUCCESS" only if it is
  * currently NOT already "SUCCESS". Uses Firestore REST precondition
  * (currentDocument.updateTime) to make this safe against concurrent requests.
  *
- * Returns true if the update was applied, false if the order was already SUCCESS
- * (another concurrent request won the race).
+ * Returns false only when the latest order status is already SUCCESS.
+ * Other concurrent changes and Firestore errors are surfaced to the caller.
  */
 export async function fsConditionalClaimPayment(
   orderId: string,
@@ -461,7 +631,10 @@ export async function fsConditionalClaimPayment(
     headers: { Authorization: `Bearer ${token}` },
   });
   const currentDoc = JSON.parse(getResponse);
-  if (currentDoc.error) return false;
+  if (currentDoc.error) throw new Error(JSON.stringify(currentDoc.error));
+  if (typeof currentDoc.updateTime !== "string") {
+    throw new Error(`Firestore order ${orderId} has no update time.`);
+  }
 
   // 2. If already SUCCESS, don't proceed
   const currentPaymentStatus = fromFirestoreValue(currentDoc.fields?.paymentStatus);
@@ -499,11 +672,83 @@ export async function fsConditionalClaimPayment(
   if (doc.error) {
     const code = doc.error?.code ?? 0;
     if (code === 409 || doc.error?.status === "ABORTED" || doc.error?.status === "FAILED_PRECONDITION") {
-      return false; // Lost the race — already processed
+      const latestResponse = await httpsRequest({
+        hostname: BASE,
+        path: dbPath(`orders/${orderId}`),
+        method: "GET",
+        headers: { Authorization: "Bearer " + token },
+      });
+      const latestDoc = JSON.parse(latestResponse);
+      if (latestDoc.error) throw new Error(JSON.stringify(latestDoc.error));
+      if (fromFirestoreValue(latestDoc.fields?.paymentStatus) === "SUCCESS") return false;
+      throw new Error("Conditional payment claim conflicted with another order update.");
     }
     throw new Error(JSON.stringify(doc.error));
   }
   return true;
+}
+
+export async function fsConditionalUpdateUnlessSuccessful(
+  collection: string,
+  docId: string,
+  statusField: "paymentStatus" | "status",
+  updateData: Record<string, unknown>,
+): Promise<boolean> {
+  const token = await getAccessToken();
+  const now = new Date().toISOString();
+  const payloadData = { ...updateData, updatedAt: now };
+  const fields: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(payloadData)) {
+    fields[key] = toFirestoreValue(value);
+  }
+
+  const maskParams = Object.keys(payloadData)
+    .map((key) => `updateMask.fieldPaths=${encodeURIComponent(key)}`)
+    .join("&");
+
+  const read = async () => {
+    const response = await httpsRequest({
+      hostname: BASE,
+      path: dbPath(`${collection}/${docId}`),
+      method: "GET",
+      headers: { Authorization: "Bearer " + token },
+    });
+    const doc = JSON.parse(response);
+    if (doc.error) throw new Error(JSON.stringify(doc.error));
+    if (typeof doc.updateTime !== "string") {
+      throw new Error(`Firestore document ${collection}/${docId} has no update time.`);
+    }
+    return {
+      status: fromFirestoreValue(doc.fields?.[statusField]),
+      updateTime: doc.updateTime,
+    };
+  };
+
+  return updateStatusUnlessSuccessful({
+    read,
+    async write(updateTime) {
+      const precondition = `currentDocument.updateTime=${encodeURIComponent(updateTime)}`;
+      const body = JSON.stringify({ fields });
+      const response = await httpsRequest({
+        hostname: BASE,
+        path: `${dbPath(`${collection}/${docId}`)}?${maskParams}&${precondition}`,
+        method: "PATCH",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(body),
+        },
+      }, body);
+      const doc = JSON.parse(response);
+      if (!doc.error) return true;
+
+      const code = doc.error?.code ?? 0;
+      if (code === 409 || doc.error?.status === "ABORTED" || doc.error?.status === "FAILED_PRECONDITION") {
+        return false;
+      }
+      throw new Error(JSON.stringify(doc.error));
+    },
+  });
 }
 
 export async function fsDelete(collection: string, docId: string): Promise<void> {

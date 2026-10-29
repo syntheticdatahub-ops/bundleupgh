@@ -78,7 +78,6 @@ export async function initializePaystackTransaction({
         path: "/transaction/initialize",
         method: "POST",
         family: 4,
-        rejectUnauthorized: false,
         headers: {
           Authorization: `Bearer ${secret}`,
           "Content-Type": "application/json",
@@ -122,7 +121,6 @@ export async function verifyPaystackTransaction(reference: string) {
         path: `/transaction/verify/${encodeURIComponent(reference)}`,
         method: "GET",
         family: 4,
-        rejectUnauthorized: false,
         headers: {
           Authorization: `Bearer ${secret}`,
         },
