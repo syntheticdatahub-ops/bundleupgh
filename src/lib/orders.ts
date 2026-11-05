@@ -175,6 +175,68 @@ export async function getPaidRevenueTotal(createdAtOrAfter?: string): Promise<nu
 }
 
 /**
+ * Returns the exact count of paid operational orders (paymentStatus SUCCESS or PAID)
+ * using Firestore's server-side aggregation — no document reads, no 500-row cap.
+ * Falls back to paginated counting if the required index isn't ready yet.
+ */
+export async function getPaidOrderCountTotal(createdAtOrAfter?: string): Promise<number> {
+  const { fsCount } = await import("./firestore-rest");
+  const filters: Array<{ field: string; op: string; value: unknown }> = [
+    { field: "paymentStatus", op: "IN", value: ["SUCCESS", "PAID"] },
+    ...(createdAtOrAfter
+      ? [{ field: "createdAt", op: "GREATER_THAN_OR_EQUAL", value: createdAtOrAfter }]
+      : []),
+  ];
+
+  try {
+    return await fsCount("orders", filters);
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes("requires an index")) {
+      throw error;
+    }
+
+    console.warn("[Admin Metrics] Required Firestore count index is not ready; counting paid orders in pages.");
+    const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+    if (!projectId) {
+      throw new Error("Cannot paginate paid orders without NEXT_PUBLIC_FIREBASE_PROJECT_ID.");
+    }
+
+    const pageSize = 500;
+    let count = 0;
+    for (const status of ["SUCCESS", "PAID"]) {
+      let cursor: { values: Array<{ referenceValue: string }>; mode: "startAfter" } | undefined;
+      while (true) {
+        const page = await fsQuery(
+          "orders",
+          [{ field: "paymentStatus", op: "EQUAL", value: status }],
+          { field: "__name__", direction: "ASCENDING" },
+          pageSize,
+          cursor,
+        ) as Order[];
+
+        for (const order of page) {
+          if (createdAtOrAfter && new Date(order.createdAt).getTime() < new Date(createdAtOrAfter).getTime()) {
+            continue;
+          }
+          count += 1;
+        }
+
+        if (page.length < pageSize) break;
+        const lastOrder = page[page.length - 1];
+        cursor = {
+          values: [{
+            referenceValue: `projects/${projectId}/databases/(default)/documents/orders/${lastOrder.id}`,
+          }],
+          mode: "startAfter",
+        };
+      }
+    }
+
+    return count;
+  }
+}
+
+/**
  * Fetch all orders that need attention (FAILED or ON_HOLD) with a direct targeted query.
  * This avoids a full table scan for the stuck-orders counter on the Overview page.
  */

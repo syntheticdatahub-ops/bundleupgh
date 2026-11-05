@@ -2,7 +2,7 @@ import { StatsCards } from "@/components/admin/overview/stats-cards"
 import { RevenueChart } from "@/components/admin/overview/revenue-chart"
 import { NetworkBreakdown } from "@/components/admin/overview/network-breakdown"
 import { RecentOrdersWidget } from "@/components/admin/overview/recent-orders-widget"
-import { getNetworkBreakdownStats, getOperationalOrderMetrics, getOperationalOrders, getPaidRevenueTotal, getRecentOrders, getStuckOrders } from "@/lib/orders"
+import { getNetworkBreakdownStats, getOperationalOrderMetrics, getOperationalOrders, getPaidOrderCountTotal, getPaidRevenueTotal, getRecentOrders, getStuckOrders } from "@/lib/orders"
 import { getNetworks } from "@/lib/networks"
 import { AutoRefresh } from "@/components/admin/auto-refresh"
 import { MaintenanceCard } from "@/components/admin/maintenance-card"
@@ -18,6 +18,12 @@ const getCachedOperationalOrders = unstable_cache(
 const getCachedPaidRevenue = unstable_cache(
   async (createdAtOrAfter: string | null) => getPaidRevenueTotal(createdAtOrAfter ?? undefined),
   ["admin-overview-paid-revenue"],
+  { revalidate: 60 }
+)
+
+const getCachedPaidOrderCount = unstable_cache(
+  async (createdAtOrAfter: string | null) => getPaidOrderCountTotal(createdAtOrAfter ?? undefined),
+  ["admin-overview-paid-order-count"],
   { revalidate: 60 }
 )
 
@@ -55,12 +61,13 @@ export default async function AdminOverview({ searchParams }: { searchParams?: P
     revenueStart = now.toISOString()
   }
 
-  const [operationalOrders, recentOrders, networks, stuckOrders, paidRevenue] = await Promise.all([
+  const [operationalOrders, recentOrders, networks, stuckOrders, paidRevenue, paidOrderCount] = await Promise.all([
     getCachedOperationalOrders(),
     getCachedRecentOrders(),
     getCachedNetworks(),
     getCachedStuckOrders(),
     getCachedPaidRevenue(revenueStart),
+    getCachedPaidOrderCount(revenueStart),
   ]);
 
   let filteredOrders = operationalOrders;
@@ -78,6 +85,7 @@ export default async function AdminOverview({ searchParams }: { searchParams?: P
   const metrics = {
     ...getOperationalOrderMetrics(filteredOrders),
     totalRevenue: paidRevenue,
+    totalOrders: paidOrderCount,
   };
   const networkStats = getNetworkBreakdownStats(networks, filteredOrders);
   
