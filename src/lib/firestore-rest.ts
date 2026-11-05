@@ -1,5 +1,5 @@
 /**
- * Firestore REST client — bypasses gRPC to work around SSL certificate
+ * Firestore REST client â€” bypasses gRPC to work around SSL certificate
  * verification issues in environments where the system root CA is not
  * trusted by Node.js (common on corporate/Windows machines).
  *
@@ -33,7 +33,7 @@ function ensureFirebaseConfig() {
   }
 }
 
-// SSL bypass agent — required for Windows machines with broken CA chains
+// SSL bypass agent â€” required for Windows machines with broken CA chains
 const agent = new https.Agent({ 
   rejectUnauthorized: process.env.NODE_ENV === "production",
   keepAlive: true,
@@ -138,7 +138,7 @@ function docToObject(doc: any): any {
   return { id, ...fromFields(doc.fields ?? {}) };
 }
 
-// ── Public API ────────────────────────────────────────────────────────────────
+// â”€â”€ Public API â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 const BASE = "firestore.googleapis.com";
 const dbPath = (path: string) =>
@@ -353,15 +353,18 @@ export async function fsCount(
   const where = buildWhereClause(filters, groupOp);
 
   const body = {
-    structuredQuery: {
-      from: [{ collectionId: collection }],
-      ...(where ? { where } : {}),
+    structuredAggregationQuery: {
+      structuredQuery: {
+        from: [{ collectionId: collection }],
+        ...(where ? { where } : {}),
+      },
+      aggregations: [{ alias: "count", count: {} }],
     },
-    aggregations: [{ count: {} }],
   };
 
   const bodyStr = JSON.stringify(body);
-  const response = await httpsRequest({
+  let response: string;
+  response = await httpsRequest({
     hostname: BASE,
     path: `/v1/projects/${projectId}/databases/(default)/documents:runAggregationQuery`,
     method: "POST",
@@ -372,13 +375,39 @@ export async function fsCount(
     },
   }, bodyStr);
 
-  const data = JSON.parse(response);
-  if (data.error) {
-    throw new Error(`Firestore aggregation failed: ${data.error.message || JSON.stringify(data.error)}`);
+  let data: unknown;
+  try {
+    data = JSON.parse(response);
+  } catch {
+    throw new Error(`Invalid JSON from Firestore count query: ${response}`);
   }
 
-  const aggregateValue = Array.isArray(data) ? data[0]?.aggregateFields?.count?.integerValue : undefined;
-  return Number(aggregateValue ?? 0);
+  const responseEntries = (Array.isArray(data) ? data : [data]).filter(
+    (entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null,
+  );
+  const responseEntry = responseEntries.find(
+    (entry): entry is Record<string, unknown> => "result" in entry || "error" in entry,
+  );
+
+  if (!responseEntry) {
+    // readTime-only response means zero results
+    if (responseEntries.some((entry) => typeof entry.readTime === "string")) return 0;
+    throw new Error("Firestore count aggregation response did not contain a result.");
+  }
+
+  const error = responseEntry.error;
+  if (typeof error === "object" && error !== null) {
+    const errorMessage = "message" in error && typeof error.message === "string"
+      ? error.message
+      : JSON.stringify(error);
+    throw new Error(`Firestore count aggregation failed: ${errorMessage}`);
+  }
+
+  const result = responseEntry.result as Record<string, unknown> | undefined;
+  const aggregateFields = result?.aggregateFields as Record<string, unknown> | undefined;
+  const countField = aggregateFields?.count as Record<string, unknown> | undefined;
+  const integerValue = countField?.integerValue ?? countField?.doubleValue;
+  return Number(integerValue ?? 0);
 }
 
 export async function fsSet(collection: string, docId: string, data: Record<string, any>, merge: boolean = false): Promise<any> {
@@ -668,7 +697,7 @@ export async function fsConditionalClaimPayment(
   }, bodyStr);
 
   const doc = JSON.parse(response);
-  // HTTP 409 means precondition failed — another request already updated the doc
+  // HTTP 409 means precondition failed â€” another request already updated the doc
   if (doc.error) {
     const code = doc.error?.code ?? 0;
     if (code === 409 || doc.error?.status === "ABORTED" || doc.error?.status === "FAILED_PRECONDITION") {
