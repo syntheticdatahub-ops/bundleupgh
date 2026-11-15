@@ -3,11 +3,8 @@
 import * as React from "react"
 import {
   ArrowLeftRightIcon,
-  BellIcon,
-  ChartAreaIcon,
   DatabaseIcon,
   LayoutDashboardIcon,
-  LifeBuoyIcon,
   PackageIcon,
   UsersIcon,
   ZapIcon,
@@ -63,25 +60,6 @@ const data = {
       icon: ZapIcon,
     },
   ],
-  navInsights: [
-    {
-      title: "Analytics",
-      url: "/admin/analytics",
-      icon: ChartAreaIcon,
-    },
-  ],
-  navSecondary: [
-    {
-      title: "Notifications",
-      url: "/admin/notifications",
-      icon: BellIcon,
-    },
-    {
-      title: "Help & Support",
-      url: "/admin/support",
-      icon: LifeBuoyIcon,
-    },
-  ],
 }
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
@@ -104,8 +82,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       </SidebarHeader>
       <SidebarContent>
         <NavMain items={data.navManagement} title="Management" />
-        <NavMain items={data.navInsights} title="Insights" />
-        <NavMain items={data.navSecondary} title="System" className="mt-auto" />
       </SidebarContent>
       <SidebarFooter>
         <NavUser user={data.user} />
