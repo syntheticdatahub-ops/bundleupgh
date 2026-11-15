@@ -237,6 +237,73 @@ export async function getPaidOrderCountTotal(createdAtOrAfter?: string): Promise
 }
 
 /**
+ * Returns the exact count of delivered operational orders
+ * (paymentStatus SUCCESS or PAID, fulfillmentStatus SUCCESS or DELIVERED)
+ * using Firestore's server-side aggregation — no document reads, no 500-row cap.
+ * Falls back to paginated counting if the required composite index isn't ready yet.
+ */
+export async function getDeliveredOrderCountTotal(createdAtOrAfter?: string): Promise<number> {
+  const { fsCount, fsQuery: fsQ } = await import("./firestore-rest");
+  // We need two separate counts (one per fulfillmentStatus) because Firestore
+  // does not support two IN filters on different fields in a single query without
+  // a composite index for each combination. Easiest: run two fsCount calls in parallel.
+  const makeFilters = (fulfillmentStatus: string) => [
+    { field: "paymentStatus", op: "IN", value: ["SUCCESS", "PAID"] },
+    { field: "fulfillmentStatus", op: "EQUAL", value: fulfillmentStatus },
+    ...(createdAtOrAfter
+      ? [{ field: "createdAt", op: "GREATER_THAN_OR_EQUAL", value: createdAtOrAfter }]
+      : []),
+  ];
+
+  try {
+    const [successCount, deliveredCount] = await Promise.all([
+      fsCount("orders", makeFilters("SUCCESS")),
+      fsCount("orders", makeFilters("DELIVERED")),
+    ]);
+    return successCount + deliveredCount;
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes("requires an index")) {
+      throw error;
+    }
+
+    console.warn("[Admin Metrics] Firestore delivered count index not ready; counting in pages.");
+    const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+    if (!projectId) {
+      throw new Error("Cannot paginate delivered orders without NEXT_PUBLIC_FIREBASE_PROJECT_ID.");
+    }
+
+    const pageSize = 500;
+    let count = 0;
+    for (const payStatus of ["SUCCESS", "PAID"]) {
+      let cursor: { values: Array<{ referenceValue: string }>; mode: "startAfter" } | undefined;
+      while (true) {
+        const page = await fsQ(
+          "orders",
+          [{ field: "paymentStatus", op: "EQUAL", value: payStatus }],
+          { field: "__name__", direction: "ASCENDING" },
+          pageSize,
+          cursor,
+        ) as Order[];
+
+        for (const order of page) {
+          if (createdAtOrAfter && new Date(order.createdAt).getTime() < new Date(createdAtOrAfter).getTime()) continue;
+          const fs = (order.fulfillmentStatus || "").toUpperCase();
+          if (fs === "SUCCESS" || fs === "DELIVERED") count += 1;
+        }
+
+        if (page.length < pageSize) break;
+        const lastOrder = page[page.length - 1];
+        cursor = {
+          values: [{ referenceValue: `projects/${projectId}/databases/(default)/documents/orders/${lastOrder.id}` }],
+          mode: "startAfter",
+        };
+      }
+    }
+    return count;
+  }
+}
+
+/**
  * Fetch all orders that need attention (FAILED or ON_HOLD) with a direct targeted query.
  * This avoids a full table scan for the stuck-orders counter on the Overview page.
  */

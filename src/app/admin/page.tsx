@@ -2,7 +2,7 @@ import { StatsCards } from "@/components/admin/overview/stats-cards"
 import { RevenueChart } from "@/components/admin/overview/revenue-chart"
 import { NetworkBreakdown } from "@/components/admin/overview/network-breakdown"
 import { RecentOrdersWidget } from "@/components/admin/overview/recent-orders-widget"
-import { getNetworkBreakdownStats, getOperationalOrderMetrics, getOperationalOrders, getPaidOrderCountTotal, getPaidRevenueTotal, getRecentOrders, getStuckOrders } from "@/lib/orders"
+import { getNetworkBreakdownStats, getOperationalOrderMetrics, getOperationalOrders, getDeliveredOrderCountTotal, getPaidOrderCountTotal, getPaidRevenueTotal, getRecentOrders, getStuckOrders } from "@/lib/orders"
 import { getNetworks } from "@/lib/networks"
 import { AutoRefresh } from "@/components/admin/auto-refresh"
 import { MaintenanceCard } from "@/components/admin/maintenance-card"
@@ -24,6 +24,12 @@ const getCachedPaidRevenue = unstable_cache(
 const getCachedPaidOrderCount = unstable_cache(
   async (createdAtOrAfter: string | null) => getPaidOrderCountTotal(createdAtOrAfter ?? undefined),
   ["admin-overview-paid-order-count"],
+  { revalidate: 60 }
+)
+
+const getCachedDeliveredOrderCount = unstable_cache(
+  async (createdAtOrAfter: string | null) => getDeliveredOrderCountTotal(createdAtOrAfter ?? undefined),
+  ["admin-overview-delivered-order-count"],
   { revalidate: 60 }
 )
 
@@ -61,13 +67,14 @@ export default async function AdminOverview({ searchParams }: { searchParams?: P
     revenueStart = now.toISOString()
   }
 
-  const [operationalOrders, recentOrders, networks, stuckOrders, paidRevenue, paidOrderCount] = await Promise.all([
+  const [operationalOrders, recentOrders, networks, stuckOrders, paidRevenue, paidOrderCount, deliveredOrderCount] = await Promise.all([
     getCachedOperationalOrders(),
     getCachedRecentOrders(),
     getCachedNetworks(),
     getCachedStuckOrders(),
     getCachedPaidRevenue(revenueStart),
     getCachedPaidOrderCount(revenueStart),
+    getCachedDeliveredOrderCount(revenueStart),
   ]);
 
   let filteredOrders = operationalOrders;
@@ -86,6 +93,7 @@ export default async function AdminOverview({ searchParams }: { searchParams?: P
     ...getOperationalOrderMetrics(filteredOrders),
     totalRevenue: paidRevenue,
     totalOrders: paidOrderCount,
+    deliveredOrders: deliveredOrderCount,
   };
   const networkStats = getNetworkBreakdownStats(networks, filteredOrders);
   
