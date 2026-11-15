@@ -175,6 +175,62 @@ export async function getPaidRevenueTotal(createdAtOrAfter?: string): Promise<nu
 }
 
 /**
+ * Returns the exact total estimated profit across all paid orders using
+ * Firestore server-side aggregation on profitSnapshot — no document reads, no 500-row cap.
+ * Falls back to paginated summing if the required index isn't ready yet.
+ */
+export async function getProfitTotal(createdAtOrAfter?: string): Promise<number> {
+  const filters = [
+    { field: "paymentStatus", op: "IN", value: ["SUCCESS", "PAID"] },
+    ...(createdAtOrAfter
+      ? [{ field: "createdAt", op: "GREATER_THAN_OR_EQUAL", value: createdAtOrAfter }]
+      : []),
+  ];
+
+  try {
+    return await fsAggregateSum("orders", "profitSnapshot", filters);
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes("requires an index")) {
+      throw error;
+    }
+
+    console.warn("[Admin Profit] Firestore profit index not ready; summing in pages.");
+    const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+    if (!projectId) {
+      throw new Error("Cannot paginate profit without NEXT_PUBLIC_FIREBASE_PROJECT_ID.");
+    }
+
+    const pageSize = 500;
+    let total = 0;
+    for (const status of ["SUCCESS", "PAID"]) {
+      let cursor: { values: Array<{ referenceValue: string }>; mode: "startAfter" } | undefined;
+      while (true) {
+        const page = await fsQuery(
+          "orders",
+          [{ field: "paymentStatus", op: "EQUAL", value: status }],
+          { field: "__name__", direction: "ASCENDING" },
+          pageSize,
+          cursor,
+        ) as Order[];
+
+        for (const order of page) {
+          if (createdAtOrAfter && new Date(order.createdAt).getTime() < new Date(createdAtOrAfter).getTime()) continue;
+          total += Number(order.profitSnapshot ?? 0);
+        }
+
+        if (page.length < pageSize) break;
+        const lastOrder = page[page.length - 1];
+        cursor = {
+          values: [{ referenceValue: `projects/${projectId}/databases/(default)/documents/orders/${lastOrder.id}` }],
+          mode: "startAfter",
+        };
+      }
+    }
+    return total;
+  }
+}
+
+/**
  * Returns the exact count of paid operational orders (paymentStatus SUCCESS or PAID)
  * using Firestore's server-side aggregation — no document reads, no 500-row cap.
  * Falls back to paginated counting if the required index isn't ready yet.
