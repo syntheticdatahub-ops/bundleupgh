@@ -74,6 +74,7 @@ function BuiltByKxy() {
             {/* Header */}
             <div className="mb-3 px-1">
               <p className="text-xs font-bold text-white">Kxy</p>
+              <p className="text-[10px] text-white/50">CEO &amp; FOUNDER Odoom Ezekiel Kwame Ato</p>
               <p className="text-[10px] text-white/50">Find me on the internet</p>
             </div>
 
