@@ -11,12 +11,17 @@ export default function AboutPage() {
       <h1 className="text-4xl font-bold mb-8">About Us</h1>
       <div className="prose prose-invert max-w-none text-white/70">
         <p className="mb-6 text-lg text-white/90 leading-relaxed">
-          Welcome to <strong>BundleUp</strong>, Ghana's fastest and most reliable mobile data reselling platform. Our mission is simple: to keep you connected without the hassle, wait times, or complicated USSD menus.
+          Welcome to <strong>BundleUp</strong>, Ghana&apos;s fastest and most reliable mobile data reselling platform. Our mission is simple: to keep you connected without the hassle, wait times, or complicated USSD menus.
         </p>
 
         <h2 className="text-2xl font-semibold mt-10 mb-4 text-white">Who We Are</h2>
         <p className="mb-4 leading-relaxed">
-          We are a technology-driven company based in Accra, Ghana, dedicated to simplifying how Ghanaians purchase digital goods. We understand that in today's fast-paced world, internet connectivity is not just a luxury—it is a necessity. BundleUp was built to bridge the gap between consumers and telecom networks, providing a seamless, one-click experience for topping up mobile data.
+          We are a technology-driven company based in Accra, Ghana, dedicated to simplifying how Ghanaians purchase digital goods. We understand that in today&apos;s fast-paced world, internet connectivity is not just a luxury—it is a necessity. BundleUp was built to bridge the gap between consumers and telecom networks, providing a seamless, one-click experience for topping up mobile data.
+        </p>
+
+        <h2 className="text-2xl font-semibold mt-10 mb-4 text-white">Leadership</h2>
+        <p className="mb-4 leading-relaxed">
+          <strong>Odoom Ezekiel Kwame Ato (Play.ato)</strong> is the Founder and CEO of BundleUp.
         </p>
 
         <h2 className="text-2xl font-semibold mt-10 mb-4 text-white">What We Do</h2>

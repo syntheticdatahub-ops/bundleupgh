@@ -20,9 +20,9 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://www.bundleupgh.shop"),
   title: "BundleUp — Buy Mobile Data in Ghana",
   description: "Buy MTN, Telecel, and AirtelTigo data bundles instantly. Fast delivery, secure payments, and 24/7 support. Ghana's premium data reselling platform.",
-  authors: [{ name: "KXY", url: "https://twitter.com/kxystaysup" }, { name: "Play.ato" }],
+  authors: [{ name: "KXY", url: "https://twitter.com/kxystaysup" }, { name: "Odoom Ezekiel Kwame Ato (Play.ato)" }],
   creator: "KXY (@kxystaysup)",
-  publisher: "Play.ato",
+  publisher: "Odoom Ezekiel Kwame Ato (Play.ato)",
   icons: {
     icon: "/favicon.ico",
     shortcut: "/favicon.ico",
@@ -77,7 +77,9 @@ export default function RootLayout({
         "url": "https://www.bundleupgh.shop",
         "founder": {
           "@type": "Person",
-          "name": "Play.ato"
+          "name": "Odoom Ezekiel Kwame Ato",
+          "alternateName": "Play.ato",
+          "jobTitle": "Founder and CEO"
         },
         "employee": {
           "@type": "Person",
@@ -94,7 +96,7 @@ export default function RootLayout({
           "@type": "Place",
           "name": "Accra, Ghana"
         },
-        "description": "BundleUp is owned and operated by Play.ato. The platform was designed and engineered by KXY (@kxystaysup).",
+        "description": "BundleUp is founded and operated by Odoom Ezekiel Kwame Ato (Play.ato), Founder and CEO. The platform was designed and engineered by KXY (@kxystaysup).",
         "areaServed": {
           "@type": "Country",
           "name": "Ghana"

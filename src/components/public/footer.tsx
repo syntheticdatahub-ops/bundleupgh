@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { ZapIcon, MapPinIcon } from "lucide-react"
+import { MapPinIcon } from "lucide-react"
 import { useState } from "react"
 import { motion, AnimatePresence } from "motion/react"
 
@@ -74,7 +74,7 @@ function BuiltByKxy() {
             {/* Header */}
             <div className="mb-3 px-1">
               <p className="text-xs font-bold text-white">Kxy</p>
-              <p className="text-[10px] text-white/50">CEO &amp; FOUNDER Odoom Ezekiel Kwame Ato</p>
+              <p className="text-[10px] text-white/50">Founder &amp; CEO: Odoom Ezekiel Kwame Ato (Play.ato)</p>
               <p className="text-[10px] text-white/50">Find me on the internet</p>
             </div>
 
@@ -120,7 +120,7 @@ export function PublicFooter() {
               <span className="font-bold text-lg tracking-tight text-white/90 group-hover:text-white transition-colors">BundleUp</span>
             </Link>
             <p className="text-sm text-white/50 max-w-[220px] leading-relaxed">
-              Ghana's fastest data reselling platform. Delivered instantly.
+              Ghana&apos;s fastest data reselling platform. Delivered instantly.
             </p>
           </div>
 
@@ -176,7 +176,12 @@ export function PublicFooter() {
           <span className="text-[13px] text-white/40 tracking-wide">
             © {new Date().getFullYear()} BundleUp. All rights reserved.
           </span>
-          <BuiltByKxy />
+          <div className="flex flex-col items-center md:items-end gap-2">
+            <p className="text-[12px] text-white/60 text-center md:text-right">
+              Founder &amp; CEO: <span className="font-semibold text-white/90">Odoom Ezekiel Kwame Ato (Play.ato)</span>
+            </p>
+            <BuiltByKxy />
+          </div>
         </div>
       </div>
     </footer>
